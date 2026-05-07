@@ -1,0 +1,121 @@
+---
+- name: Install Clickhouse
+  hosts: clickhouse
+  become: yes
+  gather_facts: yes
+  tasks:
+    - name: Install dependencies
+      ansible.builtin.apt:
+        name: [curl, gnupg, apt-transport-https, ca-certificates]
+        update_cache: yes
+        state: present
+
+    - name: Add Clickhouse GPG key
+      ansible.builtin.apt_key:
+        url: https://packages.clickhouse.com/rpm/lts/repodata/repomd.xml.key
+        state: present
+
+    - name: Add Clickhouse repo
+      ansible.builtin.apt_repository:
+        repo: "deb https://packages.clickhouse.com/deb stable main"
+        state: present
+
+    - name: Install Clickhouse
+      ansible.builtin.apt:
+        name: 
+          - clickhouse-client
+          - clickhouse-server
+          - clickhouse-common-static
+        state: present
+        update_cache: yes
+
+    - name: Start Clickhouse
+      ansible.builtin.systemd:
+        name: clickhouse-server
+        state: started
+        enabled: yes
+
+- name: Install Vector
+  hosts: vector
+  become: yes
+  gather_facts: yes
+  tasks:
+    - name: Download Vector deb package
+      ansible.builtin.get_url:
+        url: https://github.com/vectordotdev/vector/releases/download/v0.55.0/vector_0.55.0-1_amd64.deb
+        dest: /tmp/vector.deb
+
+    - name: Install Vector
+      ansible.builtin.apt:
+        deb: /tmp/vector.deb
+
+    - name: Create Vector config
+      ansible.builtin.copy:
+        content: |
+          [sources.demo_logs]
+           type = "demo_logs"
+           format = "apache_common"
+
+           [sinks.console]
+           type = "console"
+           inputs = ["demo_logs"]
+           encoding.codec = "text"
+        dest: /etc/vector/vector.toml
+        mode: '0644'
+
+    - name: Start Vector
+      ansible.builtin.systemd:
+        name: vector
+        state: started
+        enabled: yes
+
+- name: Install Lighthouse
+  hosts: lighthouse
+  become: yes
+  gather_facts: yes
+  tasks:
+    - name: Install nginx and git
+      ansible.builtin.apt:
+        name: [nginx, git]
+        update_cache: yes
+        state: present
+
+    - name: Create web directory
+      ansible.builtin.file:
+        path: /var/www/lighthouse
+        state: directory
+        mode: '0755'
+
+    - name: Clone Lighthouse
+      ansible.builtin.git:
+        repo: https://github.com/VKCOM/lighthouse.git
+        dest: /var/www/lighthouse
+        version: master
+
+    - name: Configure nginx
+      ansible.builtin.copy:
+        content: |
+          server {
+              listen 80;
+              root /var/www/lighthouse;
+              index index.html;
+          }
+        dest: /etc/nginx/sites-available/lighthouse
+        mode: '0644'
+
+    - name: Enable site
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/lighthouse
+        dest: /etc/nginx/sites-enabled/lighthouse
+        state: link
+
+    - name: Remove default site
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+
+    - name: Restart nginx
+      ansible.builtin.systemd:
+        name: nginx
+        state: restarted
+        enabled: yes
